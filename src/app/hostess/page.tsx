@@ -25,6 +25,28 @@ function waDotClass(status: any) {
   return "wa-dot not-sent";
 }
 
+// Seat-target options: operational tables first (numeric), waiting-room
+// locations last (alphabetical: Emesa, Periquera, Sala).
+function sortedSeatOptions(tables: any[], excludeId?: string) {
+  const num = (name: any) => {
+    const m = String(name ?? "").match(/\d+/);
+    return m ? Number(m[0]) : Number.POSITIVE_INFINITY;
+  };
+  return tables
+    .filter((t) => t.status === "LIBRE" && String(t.id) !== String(excludeId ?? ""))
+    .slice()
+    .sort((a, b) => {
+      const aw = isWaitingRoomTableName(a.name) ? 1 : 0;
+      const bw = isWaitingRoomTableName(b.name) ? 1 : 0;
+      if (aw !== bw) return aw - bw;
+      if (!aw) {
+        const d = num(a.name) - num(b.name);
+        if (d !== 0) return d;
+      }
+      return displayTableName(a.name).localeCompare(displayTableName(b.name), "es", { numeric: true });
+    });
+}
+
 function getTimeZoneOffsetMs(date: Date, timeZone: string) {
   const utcAsTz = new Date(date.toLocaleString("en-US", { timeZone }));
   return date.getTime() - utcAsTz.getTime();
@@ -716,13 +738,33 @@ export default async function HostessPage({
                             Selecciona mesa…
                           </option>
                         )}
-                        {tables
-                          .filter((t) => t.status === "LIBRE" && String(t.id) !== String(r.table?.id))
-                          .map((t) => (
-                            <option key={t.id} value={t.id}>
-                              {displayTableName(t.name)}
-                            </option>
-                          ))}
+                        {(() => {
+                          const free = sortedSeatOptions(tables, r.table?.id);
+                          const ops = free.filter((t) => !isWaitingRoomTableName(t.name));
+                          const wait = free.filter((t) => isWaitingRoomTableName(t.name));
+                          return (
+                            <>
+                              {ops.length ? (
+                                <optgroup label="Mesas">
+                                  {ops.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {displayTableName(t.name)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null}
+                              {wait.length ? (
+                                <optgroup label="Espera">
+                                  {wait.map((t) => (
+                                    <option key={t.id} value={t.id}>
+                                      {displayTableName(t.name)}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              ) : null}
+                            </>
+                          );
+                        })()}
                       </select>
                       <div className="row" style={{ alignItems: "center", gap: 8, marginTop: 8 }}>
                         <span className={waDotClass((r as any).waConfirmationStatus) ?? undefined} />
