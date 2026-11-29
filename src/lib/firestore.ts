@@ -1235,10 +1235,23 @@ export async function seatReservation(params: {
     const reservedTableIds = Array.isArray(reservation.tableIds)
       ? reservation.tableIds.map((x) => String(x)).filter(Boolean)
       : [];
-    const targetTableIds = reservedTableIds.length > 0 ? reservedTableIds : [params.tableId];
+    // Explicit override: seating on a table other than the reservation's
+    // assigned table(s) re-assigns the reservation to the chosen table.
+    const chosenTableId = String(params.tableId || "").trim();
+    const useOverride =
+      reservedTableIds.length > 0 && chosenTableId.length > 0 && !reservedTableIds.includes(chosenTableId);
+    const targetTableIds = useOverride
+      ? [chosenTableId]
+      : reservedTableIds.length > 0
+        ? reservedTableIds
+        : [params.tableId];
     const tableRefs = targetTableIds.map((id) => db.collection("tables").doc(id));
+    const oldTableRefs = useOverride ? reservedTableIds.map((id) => db.collection("tables").doc(id)) : [];
 
-    const tableDocs = await Promise.all(tableRefs.map((ref) => tx.get(ref)));
+    const [tableDocs, oldTableDocs] = await Promise.all([
+      Promise.all(tableRefs.map((ref) => tx.get(ref))),
+      Promise.all(oldTableRefs.map((ref) => tx.get(ref)))
+    ]);
     for (const d of tableDocs) {
       if (!d.exists) throw new Error("Table not found");
     }
@@ -1284,10 +1297,31 @@ export async function seatReservation(params: {
         }
       }
 
-      throw new Error(`Mesa ${displayTableName(t.name)} no está libre (${status || "?"})`);
+      throw new Error(
+        `Mesa ${displayTableName(t.name)} no está libre (${status || "?"}) — libérala primero si el cliente ya se fue, o elige otra mesa`
+      );
     }
 
     const ts = nowMs();
+
+    // Seating on an override table: release the reservation's previous
+    // tables — clear the pointer only when it belongs to this reservation.
+    if (useOverride) {
+      for (let i = 0; i < oldTableDocs.length; i++) {
+        const od = oldTableDocs[i];
+        if (!od.exists) continue;
+        const odata = od.data() as any;
+        const onext = odata.nextReservedFor as number | null | undefined;
+        const belongs = Boolean(
+          reservationReservedFor && onext && Math.abs(Number(onext) - reservationReservedFor) <= 5 * 60 * 1000
+        );
+        tx.update(oldTableRefs[i], {
+          ...(belongs ? { nextReservedFor: null } : {}),
+          ...(belongs && String(odata.status) === "RESERVADA" ? { status: "LIBRE" } : {}),
+          updatedAt: ts
+        });
+      }
+    }
 
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
@@ -1307,8 +1341,8 @@ export async function seatReservation(params: {
     }
 
     tx.update(reservationRef, {
-      tableId: params.tableId,
-      tableIds: reservedTableIds.length > 0 ? reservedTableIds : [params.tableId],
+      tableId: targetTableIds[0],
+      tableIds: targetTableIds,
       activeTableIds: targetTableIds,
       status: "SEATED",
       seatedAt: ts,

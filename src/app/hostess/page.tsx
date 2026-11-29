@@ -700,36 +700,34 @@ export default async function HostessPage({
                   {r.status !== "SEATED" ? (
                     <QueueableForm action="/api/reservations/seat">
                       <input type="hidden" name="reservationId" value={r.id} />
-                      {r.table?.id ? (
-                        <input
-                          type="hidden"
-                          name="tableId"
-                          value={r.table?.id ?? ""}
-                        />
-                      ) : (
-                        <select
-                          className="input"
-                          name="tableId"
-                          required
-                          defaultValue=""
-                          style={{ minWidth: 180, borderColor: "rgba(255, 149, 0, 0.55)" }}
-                        >
+                      <select
+                        className="input"
+                        name="tableId"
+                        required
+                        defaultValue={r.table?.id ?? ""}
+                        style={{ minWidth: 180, borderColor: "rgba(255, 149, 0, 0.55)" }}
+                      >
+                        {r.table?.id ? (
+                          <option value={r.table.id}>
+                            {displayTableName(r.table.name)} (asignada)
+                          </option>
+                        ) : (
                           <option value="" disabled>
                             Selecciona mesa…
                           </option>
-                          {tables
-                            .filter((t) => t.status === "LIBRE")
-                            .map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {displayTableName(t.name)}
-                              </option>
-                            ))}
-                        </select>
-                      )}
+                        )}
+                        {tables
+                          .filter((t) => t.status === "LIBRE" && String(t.id) !== String(r.table?.id))
+                          .map((t) => (
+                            <option key={t.id} value={t.id}>
+                              {displayTableName(t.name)}
+                            </option>
+                          ))}
+                      </select>
                       <div className="row" style={{ alignItems: "center", gap: 8, marginTop: 8 }}>
                         <span className={waDotClass((r as any).waConfirmationStatus) ?? undefined} />
                         <button className="btn" type="submit">
-                          {r.table?.id ? "Sentar" : "Sentar (elige mesa)"}
+                          Sentar
                         </button>
                       </div>
                     </QueueableForm>
