@@ -171,6 +171,23 @@ function isOperationallyFreeTable(table: any, now: number) {
   return false;
 }
 
+export async function listReservationsInRange(params: {
+  fromMs: number;
+  toMs: number;
+}): Promise<Reservation[]> {
+  const db = getFirestore();
+  if (!db) return [];
+
+  const snap = await db
+    .collection("reservations")
+    .where("reservedFor", ">=", params.fromMs)
+    .where("reservedFor", "<", params.toMs)
+    .limit(1000)
+    .get();
+
+  return snap.docs.map((d: any) => ({ id: String(d.id), ...(d.data() as Omit<Reservation, "id">) }));
+}
+
 export async function listWaitlistReservations(params?: {
   includeOffered?: boolean;
 }): Promise<

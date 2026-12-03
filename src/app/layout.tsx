@@ -107,6 +107,12 @@ export default async function RootLayout({
               ) : null}
 
               {user?.role === "ADMIN" || user?.role === "DIRECTOR" ? (
+                <a className="badge" href="/admin/calendario">
+                  Cal
+                </a>
+              ) : null}
+
+              {user?.role === "ADMIN" || user?.role === "DIRECTOR" ? (
                 <a className="badge" href="/admin/encuestas">
                   Visor
                 </a>

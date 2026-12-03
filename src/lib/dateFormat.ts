@@ -75,6 +75,24 @@ export function parseLocalDateTime(input: string, timeZone = "America/Mexico_Cit
   return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
+// "YYYY-MM-DD" for the instant's local day in the given zone.
+export function localDayKey(input: number | Date, timeZone = "America/Mexico_City"): string {
+  const d = typeof input === "number" ? new Date(input) : input;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(d);
+}
+
+// 0 (Sun) .. 6 (Sat) — the local weekday in the given zone.
+export function localWeekday(input: number | Date, timeZone = "America/Mexico_City"): number {
+  const d = typeof input === "number" ? new Date(input) : input;
+  const wd = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short" }).format(d);
+  return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(wd);
+}
+
 // Returns { date: "YYYY-MM-DD", time: "HH:MM" } in the given zone — values
 // suitable for <input type="date"> / <input type="time">.
 export function toInputDateTimeParts(input: number | Date, timeZone = "America/Mexico_City") {
