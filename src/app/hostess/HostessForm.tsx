@@ -98,11 +98,15 @@ function effectiveStatus(t: CafeTable) {
 function effectiveStatusAt(t: CafeTable, targetMs: number | null) {
   const next = (t as any).nextReservedFor as number | null | undefined;
   if (targetMs) {
-    // For planning/scheduling at a chosen date+time, we care about whether this table
-    // has a reservation at that target time (via nextReservedFor).
-    // Keep real-time operational states as-is.
-    if (t.status === "OCUPADA") return "OCUPADA";
-    if (t.status === "POR_LIMPIAR") return "POR_LIMPIAR";
+    // For planning/scheduling at a chosen date+time, current occupancy only
+    // matters within the near-now operational window (same rule as the
+    // server). A table occupied today is still bookable for next week.
+    const now = Date.now();
+    const windowMs = 3 * 60 * 60 * 1000;
+    if (targetMs - now <= windowMs) {
+      if (t.status === "OCUPADA") return "OCUPADA";
+      if (t.status === "POR_LIMPIAR") return "POR_LIMPIAR";
+    }
 
     if (next) {
       const toleranceMs = 15 * 60 * 1000;

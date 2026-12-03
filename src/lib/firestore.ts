@@ -1661,15 +1661,32 @@ export async function reserveTables(params: {
       }
     }
 
-    for (const table of tables) {
-      const existingNext = (table as any).nextReservedFor as number | null | undefined;
-      if (existingNext) {
-        const blockMs = (90 + 30) * 60 * 1000;
-        if (Math.abs(Number(existingNext) - Number(params.reservedFor)) < blockMs) {
-          throw new Error("Mesa no disponible por reserva cercana");
+    // Conflict check: another live reservation within the 90+30 min block on
+    // any selected table. Checks the actual reservations (not just the
+    // nextReservedFor pointer, which can be stale or only reflect the
+    // nearest one of several future bookings).
+    const blockMs = (90 + 30) * 60 * 1000;
+    for (const tdoc of tableDocs) {
+      const [byTable, byTables] = await Promise.all([
+        tx.get(db.collection("reservations").where("tableId", "==", String(tdoc.id))),
+        tx.get(db.collection("reservations").where("tableIds", "array-contains", String(tdoc.id)))
+      ]);
+      const seen = new Set<string>();
+      for (const d of [...byTable.docs, ...byTables.docs]) {
+        if (seen.has(d.id)) continue;
+        seen.add(d.id);
+        const r = d.data() as any;
+        const st = String(r?.status ?? "");
+        if (st !== "RESERVED" && st !== "WAITING" && st !== "OFFERED") continue;
+        const rf = typeof r?.reservedFor === "number" ? Number(r.reservedFor) : null;
+        if (rf && Math.abs(rf - Number(params.reservedFor)) < blockMs) {
+          const tname = String((tdoc.data() as any)?.name ?? tdoc.id);
+          throw new Error(`Mesa ${displayTableName(tname)} ya tiene otra reserva cerca de esa hora`);
         }
       }
+    }
 
+    for (const table of tables) {
       // Allow scheduling a future reservation even if the table is currently occupied,
       // as long as the reservation is not too close to now.
       const now = Date.now();
@@ -1746,9 +1763,12 @@ export async function reserveTables(params: {
     for (let i = 0; i < tableRefs.length; i++) {
       const table = tables[i];
       const existingNext = (table as any).nextReservedFor as number | null | undefined;
-      const nextReservedFor = existingNext
-        ? Math.min(Number(existingNext), Number(params.reservedFor))
-        : Number(params.reservedFor);
+      // Pointer must reflect the nearest upcoming reservation; a pointer
+      // already in the past is stale and gets replaced.
+      const nextReservedFor =
+        existingNext && Number(existingNext) > now
+          ? Math.min(Number(existingNext), Number(params.reservedFor))
+          : Number(params.reservedFor);
       tx.update(tableRefs[i], {
         nextReservedFor,
         ...(shouldBlockNow ? { status: "RESERVADA" } : {}),
