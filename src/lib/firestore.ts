@@ -930,23 +930,48 @@ export async function findCustomerByContact(input: {
 
 // A visit counts only when the party was actually seated (SEATED) or the table
 // cycle finished (COMPLETED) — cancelled/no-show reservations are not visits.
+// Stats aggregate across every customer doc sharing the same normalized phone,
+// matching the grouped-by-phone view of the customer database.
 export async function customerVisitStats(customerId: string): Promise<{
   visitsCount: number;
   lastVisitAt: number | null;
+  noShowCount: number;
 }> {
   const db = getFirestore();
   const id = String(customerId ?? "").trim();
-  if (!db || !id) return { visitsCount: 0, lastVisitAt: null };
+  if (!db || !id) return { visitsCount: 0, lastVisitAt: null, noShowCount: 0 };
 
-  const snap = await db.collection("reservations").where("customerId", "==", id).limit(300).get();
-  const ats = snap.docs
+  // Sibling docs: the same phone may exist under several customer records.
+  const custDoc = await db.collection("customers").doc(id).get();
+  const phone = normalizePhone((custDoc.data() as any)?.phone ?? "");
+  let ids = [id];
+  if (phone) {
+    const siblings = await db.collection("customers").where("phone", "==", phone).limit(20).get();
+    ids = Array.from(new Set([id, ...siblings.docs.map((d: any) => String(d.id))]));
+  }
+
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += 10) chunks.push(ids.slice(i, i + 10));
+  const snaps = await Promise.all(
+    chunks.map((chunk) => db.collection("reservations").where("customerId", "in", chunk).limit(500).get())
+  );
+
+  let noShowCount = 0;
+  const ats = snaps
+    .flatMap((s: any) => s.docs)
     .map((d: any) => d.data() as Reservation)
-    .filter((r: any) => r?.status === "SEATED" || r?.status === "COMPLETED")
+    .filter((r: any) => {
+      if (r?.status === "NO_SHOW") {
+        noShowCount++;
+        return false;
+      }
+      return r?.status === "SEATED" || r?.status === "COMPLETED";
+    })
     .map((r: any) => Number((r as any)?.reservedFor ?? (r as any)?.createdAt ?? 0))
     .filter((n: number) => Number.isFinite(n) && n > 0)
     .sort((a: number, b: number) => b - a);
 
-  return { visitsCount: ats.length, lastVisitAt: ats.length ? ats[0] : null };
+  return { visitsCount: ats.length, lastVisitAt: ats.length ? ats[0] : null, noShowCount };
 }
 
 export async function findOrCreateCustomer(input: {

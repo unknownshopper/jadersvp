@@ -61,13 +61,15 @@ function formatVisitAgo(ms: number | null | undefined) {
   return `hace ${days} días`;
 }
 
-function visitSummary(c: { visitsCount?: number; lastVisitAt?: number | null }) {
+function visitSummary(c: { visitsCount?: number; lastVisitAt?: number | null; noShowCount?: number }) {
   const ago = formatVisitAgo(c.lastVisitAt);
   const n = Number(c.visitsCount ?? 0);
-  if (!ago && n <= 0) return "primera visita registrada";
+  const ns = Number(c.noShowCount ?? 0);
   const parts: string[] = [];
   if (ago) parts.push(`última visita ${ago}`);
   if (n > 0) parts.push(`${n} visita${n === 1 ? "" : "s"}`);
+  if (ns > 0) parts.push(`⚠ ${ns} no-show${ns === 1 ? "" : "s"}`);
+  if (parts.length === 0) return "primera visita registrada";
   return parts.join(" · ");
 }
 

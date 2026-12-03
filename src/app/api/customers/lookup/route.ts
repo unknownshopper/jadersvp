@@ -25,7 +25,8 @@ export async function GET(req: Request) {
         phone: customer.phone ?? "",
         email: customer.email ?? "",
         visitsCount: stats.visitsCount,
-        lastVisitAt: stats.lastVisitAt
+        lastVisitAt: stats.lastVisitAt,
+        noShowCount: stats.noShowCount
       }
     });
   } catch (err: any) {

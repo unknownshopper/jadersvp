@@ -26,7 +26,7 @@ export async function GET(req: Request) {
       Promise.all(
         list.map(async (c) => {
           const s = await customerVisitStats(String(c.id));
-          return { ...c, visitsCount: s.visitsCount, lastVisitAt: s.lastVisitAt };
+          return { ...c, visitsCount: s.visitsCount, lastVisitAt: s.lastVisitAt, noShowCount: s.noShowCount };
         })
       );
 
