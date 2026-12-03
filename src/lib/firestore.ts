@@ -536,6 +536,150 @@ export async function clearTableNextReservedFor(params: { tableId: string }) {
   });
 }
 
+// Self-healing sweep: closes reservations that were left open (booked slots
+// that came and went, seatings never freed) and repairs table state
+// (orphaned OCUPADA/RESERVADA, stale nextReservedFor pointers). Idempotent;
+// meant to run on each hostess page load so state never accumulates.
+export async function sweepStaleReservations(): Promise<{
+  noShow: number;
+  completed: number;
+  cancelledWaitlist: number;
+  tablesFreed: number;
+  pointersFixed: number;
+}> {
+  const db = getFirestore();
+  if (!db) throw new Error("Firestore not configured");
+
+  const now = nowMs();
+  const bookedStaleMs = 6 * 60 * 60 * 1000; // booked slot >6h past → NO_SHOW
+  const seatedStaleMs = 12 * 60 * 60 * 1000; // seated >12h → forgotten COMPLETED
+  const waitlistStaleMs = 24 * 60 * 60 * 1000; // waitlist >24h → CANCELLED
+  const bookedRelevantMs = 3 * 60 * 60 * 1000; // live booked res still claims its table 3h after its time
+
+  const statuses = ["RESERVED", "WAITING", "OFFERED", "SEATED", "WAITLIST"];
+  const snaps = await Promise.all(
+    statuses.map((s) => db.collection("reservations").where("status", "==", s).limit(500).get())
+  );
+  const liveDocs = snaps.flatMap((s) => s.docs.map((d) => ({ id: String(d.id), ...(d.data() as any) })));
+
+  const batch = db.batch();
+  const res = { noShow: 0, completed: 0, cancelledWaitlist: 0, tablesFreed: 0, pointersFixed: 0 };
+  let ops = 0;
+  const seatedGhostIds = new Set<string>();
+  const closedIds = new Set<string>();
+  const tablesToCheck = new Set<string>();
+
+  const tidsOf = (r: any): string[] =>
+    (Array.isArray(r.tableIds) ? r.tableIds : r.tableId ? [r.tableId] : []).map((x: any) => String(x));
+
+  for (const r of liveDocs) {
+    const ref = db.collection("reservations").doc(r.id);
+    const rf = typeof r.reservedFor === "number" ? Number(r.reservedFor) : null;
+    const seatedAt = typeof r.seatedAt === "number" ? Number(r.seatedAt) : null;
+    const createdAt = typeof r.createdAt === "number" ? Number(r.createdAt) : null;
+    const st = String(r.status ?? "");
+
+    if (st === "RESERVED" || st === "WAITING" || st === "OFFERED") {
+      const basis = rf ?? createdAt;
+      if (basis && basis < now - bookedStaleMs) {
+        batch.update(ref, { status: "NO_SHOW", updatedAt: now });
+        res.noShow++;
+        ops++;
+        closedIds.add(r.id);
+        tidsOf(r).forEach((id) => tablesToCheck.add(id));
+      }
+    } else if (st === "WAITLIST") {
+      if (createdAt && createdAt < now - waitlistStaleMs) {
+        batch.update(ref, { status: "CANCELLED", updatedAt: now });
+        res.cancelledWaitlist++;
+        ops++;
+        closedIds.add(r.id);
+      }
+    } else if (st === "SEATED") {
+      if (seatedAt && seatedAt < now - seatedStaleMs) {
+        batch.update(ref, {
+          status: "COMPLETED",
+          completedAt: seatedAt + 2 * 60 * 60 * 1000,
+          activeTableIds: null,
+          updatedAt: now
+        });
+        res.completed++;
+        ops++;
+        closedIds.add(r.id);
+        seatedGhostIds.add(r.id);
+        tidsOf(r).forEach((id) => tablesToCheck.add(id));
+      }
+    }
+  }
+
+  // Still-live booked reservations per table (excluding the ones we just closed).
+  const liveBooked = liveDocs.filter(
+    (r) =>
+      !closedIds.has(r.id) &&
+      ["RESERVED", "WAITING", "OFFERED"].includes(String(r.status)) &&
+      typeof r.reservedFor === "number"
+  );
+  const bookedForTable = (tid: string) =>
+    liveBooked
+      .filter((r) => tidsOf(r).includes(tid) && Number(r.reservedFor) > now - bookedRelevantMs)
+      .map((r) => Number(r.reservedFor));
+
+  const stillSeated = liveDocs.filter((r) => !closedIds.has(r.id) && String(r.status) === "SEATED");
+  const seatedOnTable = (tid: string) =>
+    stillSeated.some(
+      (r) =>
+        tidsOf(r).includes(tid) ||
+        (Array.isArray(r.activeTableIds) && r.activeTableIds.map((x: any) => String(x)).includes(tid))
+    );
+
+  // Table repair: check every table that carries operational state plus the
+  // tables touched by ghosts we just closed.
+  const tablesSnap = await db.collection("tables").get();
+  for (const td of tablesSnap.docs) {
+    const tid = String(td.id);
+    const t = td.data() as any;
+    const st = String(t.status ?? "");
+    const next = typeof t.nextReservedFor === "number" ? Number(t.nextReservedFor) : null;
+    const curRes = t.currentReservationId ? String(t.currentReservationId) : null;
+
+    const liveTimes = bookedForTable(tid);
+    const properNext = liveTimes.length ? Math.min(...liveTimes) : null;
+    const isOccupied = seatedOnTable(tid);
+
+    const patch: Record<string, any> = {};
+    if (st === "OCUPADA" && !isOccupied) {
+      patch.status = "LIBRE";
+      patch.currentReservationId = null;
+      patch.currentCustomerName = null;
+      res.tablesFreed++;
+    } else if (st === "RESERVADA" && !properNext) {
+      patch.status = "LIBRE";
+      res.tablesFreed++;
+    }
+    if ((st !== "OCUPADA" || !isOccupied) && curRes && !stillSeated.some((r) => r.id === curRes)) {
+      patch.currentReservationId = null;
+      patch.currentCustomerName = null;
+    }
+    if (next !== properNext) {
+      // Only fix pointers that are stale (past or point at a dead reservation);
+      // a live future pointer that differs from our computed min is left alone
+      // unless it's wrong by more than the tolerance.
+      const nextIsDead = !liveTimes.some((rf) => Math.abs(rf - Number(next ?? 0)) <= 5 * 60 * 1000);
+      if (next === null || next < now || nextIsDead) {
+        patch.nextReservedFor = properNext;
+        res.pointersFixed++;
+      }
+    }
+    if (Object.keys(patch).length || tablesToCheck.has(tid)) {
+      batch.update(td.ref, { ...patch, updatedAt: now });
+      ops++;
+    }
+  }
+
+  if (ops > 0) await batch.commit();
+  return res;
+}
+
 export async function deleteCustomerAdmin(params: { customerId: string }) {
   const db = getFirestore();
   if (!db) throw new Error("Firestore not configured");

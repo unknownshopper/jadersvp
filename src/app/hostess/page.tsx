@@ -1,4 +1,4 @@
-import { firebaseReady, getFloorplanPositions, listOpenPickups, listTables, listWaitingReservations, listWaitlistReservations } from "@/lib/firestore";
+import { firebaseReady, getFloorplanPositions, listOpenPickups, listTables, listWaitingReservations, listWaitlistReservations, sweepStaleReservations } from "@/lib/firestore";
 import HostessForm from "./HostessForm";
 import { getSessionUser, requireRole } from "@/lib/serverAuth";
 import { redirect } from "next/navigation";
@@ -118,6 +118,15 @@ export default async function HostessPage({
   })();
 
   const ready = firebaseReady();
+  // Self-healing: close reservations left open (past slots, forgotten
+  // seatings) and repair stale table state before rendering.
+  if (ready) {
+    try {
+      await sweepStaleReservations();
+    } catch {
+      // sweep is best-effort; page must still render
+    }
+  }
   const [tables, waitingWrapped, waitlistWrapped, floorplan, openPickups] = ready
     ? await Promise.all([
         listTables(),
