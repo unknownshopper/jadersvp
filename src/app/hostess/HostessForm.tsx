@@ -348,6 +348,13 @@ export default function HostessForm({
     return Number.isNaN(ms) ? null : ms;
   }, [reservedDate, reservedTime]);
 
+  // Focusing a table navigates and remounts this form — keep the chosen
+  // slot in the URL so a picked date/time is not lost.
+  const focusTableUrl = (tid: string) =>
+    `/hostess?focusTableId=${encodeURIComponent(tid)}` +
+    (reservedDate ? `&reservedDate=${encodeURIComponent(reservedDate)}` : "") +
+    (reservedTime ? `&reservedTime=${encodeURIComponent(reservedTime)}` : "");
+
   useEffect(() => {
     if (didInitFromUrl.current) return;
     didInitFromUrl.current = true;
@@ -1095,7 +1102,7 @@ export default function HostessForm({
                       if (!t) return;
                       const es = effectiveStatusAt(t, reservedForMs);
                       if (es !== "LIBRE") {
-                        router.push(`/hostess?focusTableId=${encodeURIComponent(t.id)}`);
+                        router.push(focusTableUrl(t.id));
                         return;
                       }
                       setSelectedTableIds((prev) => {
@@ -1138,7 +1145,7 @@ export default function HostessForm({
                           return next;
                         });
                       } else {
-                        router.push(`/hostess?focusTableId=${encodeURIComponent(t.id)}`);
+                        router.push(focusTableUrl(t.id));
                       }
                     }}
                     title={`${displayTableName(t.name)} · ${t.area} · ${s}`}
@@ -1217,7 +1224,7 @@ export default function HostessForm({
                   <div style={{ display: "flex", gap: 8, flex: "0 0 auto" }}>
                     <a
                       className="btn secondary"
-                      href={`/hostess?focusTableId=${encodeURIComponent(t.id)}`}
+                      href={focusTableUrl(t.id)}
                       title="Ver grupo y sumar mesas"
                     >
                       Juntar
